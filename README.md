@@ -8,9 +8,8 @@ you full read/write access to rearrange it. It is an engine only.
 
 This is a limited public release, cut down to protect intellectual property.
 It does what it says on the tin -- grow trees to depth `k`, score them by
-lift -- and no more. The stop conditions, fitness functions, and validation
-machinery that make up the rest of the engine are not included here, and
-neither is any of the search built on top of it.
+lift -- and no more. Additional stop conditions, fitness functions, and validation
+machinery are not included here.
 
 ## Model
 
@@ -86,22 +85,3 @@ Keep your own archive. Score holdout the same way: `best.score(holdout_target, h
   of any subtree, not just the root
 - `tree.features_of()`, `tree.arity(name)`, `tree.feature_names`,
   `tree.gate_names`
-
-## Extending
-
-Three seams, all by subclassing: a tree overrides `grow()` (custom search) or
-`leaf()`/`gate()` (custom node types); a stop overrides `stop(path)` (or pass
-`Stop(func)`, or any bare callable); a fitness overrides `score(signal, target)`
-(or pass `Fitness(func)`).
-
-## Rules
-
-- Keep each features dict alive as long as its results matter: node caches
-  key on the dict's identity, and a freshly built dict can reuse a dead
-  one's address and return stale values.
-- Rewire trees only through `replace()`/`swap_gate()`/`swap_leaf()`. Assigning
-  `node.left`/`node.right` in place leaves stale caches upstream.
-- `replace()` does not re-check the stop, so grafts can build trees deeper
-  than the growth limit; police depth in your loop if you care.
-- Force features to real booleans (`.to_numpy(dtype=bool)`); object-dtype
-  columns silently break `~`.
