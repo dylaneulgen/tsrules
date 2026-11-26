@@ -1,87 +1,77 @@
 # tsrules
 
-Boolean rule discovery for time series. A rule is an expression tree of hard
-boolean gates over named boolean feature arrays; a Tree grows itself and gives
-you full read/write access to rearrange it. It is an engine only.
+Simple boolean rule discovery for time series. Build expression trees of boolean and temporal gates over boolean numpy arrays, and score them against a target signal.
 
-## Scope
+## Install
 
-This is a limited public release, cut down to protect intellectual property.
-It does what it says on the tin -- grow trees to depth `k`, score them by
-lift -- and no more. Additional stop conditions, fitness functions, and validation
-machinery are not included here.
+```bash
+pip install git+https://github.com/dylaneulgen/tsrules.git
+```
 
-## Model
+For local development:
 
-- Features are a dict of `name -> numpy bool array`, all on one timeline.
-- A gate family is any object; every public method on it is a gate,
-  discovered by name, arity read from the signature. Compose your whitelist
-  by subclassing the built-in families, or assign just the methods you want
-  onto your own class.
-- A `Tree` holds a family, features, a stop, and a fitness. `tree.grow()`
-  builds the whole tree per the stop; `tree.nodes()`/`replace()`/`swap_gate()`
-  read and rewire it; `tree.score(target)` scores it. `repr(tree)` prints the
-  rule.
-- A stop decides when growth halts: any callable over the path of gate names
-  above the current node.
-- A fitness maps `(signal, target) -> float`.
+```bash
+git clone https://github.com/dylaneulgen/tsrules.git
+cd tsrules
+pip install -e .
+```
 
-## Gates
+Requires Python 3.12+ and `numpy`.
 
-`UnaryGates`: NOT. `BinaryGates`: AND, OR. `UnaryTemporalGates`: PREVIOUS
-(prior bar's value, False at bar 0). `BinaryTemporalGates`: SINCE (`a` has
-held since the most recent `b` -- sets on `b`, drops on the first `~a`
-after it; False before the first `b`). All gates are causal: none reads a
-future bar.
-
-## Presets
-
-Stops (`tsrules.stops.Presets`): `Depth(limit)` -- path length reaches
-`limit`.
-
-Fitnesses (`tsrules.fitness.Presets`): `Lift(min_support=0)` -- precision
-over the target's base rate, so 1.0 is no better than guessing and 2.0 is
-twice the hit rate you would get by firing at random; 0 unless the signal
-fires on more than `min_support` bars, or the target never fires at all.
-`Accuracy()` -- fraction of bars where signal matches target.
-
-## Use
+## Example
 
 ```python
 import numpy as np
-from tsrules import Tree, UnaryGates, BinaryGates
-from tsrules.stops import Presets as Stops
-from tsrules.fitness import Presets as Fitnesses
+from tsrules import Tree, lift, accuracy
 
-class Gates(UnaryGates, BinaryGates):
-    pass
+rng = np.random.default_rng(0)
+n = 1000
+features = {
+    "a": rng.random(n) < 0.4,
+    "b": rng.random(n) < 0.3,
+    "c": rng.random(n) < 0.2,
+}
+target = rng.random(n) < 0.15
 
-features = {"above_average": ..., "below_average": ...}
-target = ...
+train_x = {k: v[:800] for k, v in features.items()}
+train_y = target[:800]
+test_x = {k: v[800:] for k, v in features.items()}
+test_y = target[800:]
 
 pool = []
 for _ in range(200):
-    tree = Tree(Gates(), features, stop=Stops.Depth(3), fitness=Fitnesses.Lift(min_support=100))
-    tree.grow()
-    pool.append(tree)
-best = max(pool, key=lambda t: t.score(target))
+    t = Tree(train_x, stop=3, fitness=lift(min_support=20))
+    t.grow()
+    pool.append(t)
+
+best = max(pool, key=lambda t: t.score(train_y))
+
+print("Rule:", best)
+print("Train lift:", round(best.score(train_y), 3))
+print("Test lift:", round(best.score(test_y, test_x), 3))
+print("Test accuracy:", round(accuracy(best.evaluate(test_x), test_y), 3))
 ```
 
-Keep your own archive. Score holdout the same way: `best.score(holdout_target, holdout_features)`.
+## API
 
-## Surgery
+### Stops
+- `depth(limit)` (or pass an integer like `stop=3`) — stop growing when depth reaches `limit`.
+- `chance(p, max_depth=None)` — stop with probability `p` at each node, optionally capped at `max_depth`.
 
-- `tree.grow()` -- build the whole tree per the stop (sets `tree.root`);
-  `tree.grow(path)` grows a fragment as if already under `path`, for
-  depth-budgeted mutation
-- `tree.nodes()` -- every `(node, path)` in the tree
-- `tree.replace(old, new)` -- swap a branch in place; unchanged branches are
-  shared, so grafting a branch from another tree leaves that tree intact
-- `tree.swap_gate(node, "OR")` -- change one gate, keep its children
-- `tree.swap_leaf(node, "feature")` -- change one leaf's feature
-- `tree.copy(node)` -- a new Tree rooted at any node (default: the root),
-  sharing structure; surgery on the copy leaves the original intact
-- `tree.evaluate(node=n)` / `tree.score(target, node=n)` -- signal and score
-  of any subtree, not just the root
-- `tree.features_of()`, `tree.arity(name)`, `tree.feature_names`,
-  `tree.gate_names`
+### Fitness
+- `lift(min_support=0)` — precision divided by target base rate (`0.0` if triggered steps `<= min_support` or target is never `True`).
+- `precision(min_support=0)` — fraction of triggered steps where target is `True` (`0.0` if triggered steps `<= min_support`).
+- `accuracy(signal, target)` — fraction of steps where signal equals target (pass `fitness=accuracy`).
+
+### Gates
+Pass `gates=ALL` (default), `BOOLEAN`, `TEMPORAL`, or your own dict/list of 1- or 2-arg numpy functions. All gates are causal (no future lookahead).
+
+- `BOOLEAN`: `NOT`, `AND`, `OR`, `NAND`, `NOR`, `XOR`, `XNOR`
+- `TEMPORAL`: `PREVIOUS`, `ONCE`, `HISTORICALLY`, `SINCE`
+
+### Tree helpers
+- `tree.grow()` — build a random tree from `stop`
+- `tree.evaluate(features=None)` — return the boolean signal array
+- `tree.score(target, features=None)` — evaluate and score with `fitness`
+- `tree.nodes()`, `tree.features_of()` — inspect nodes and used features
+- `tree.replace(old, new)`, `tree.swap_gate(node, name)`, `tree.swap_leaf(node, feature)`, `tree.copy()` — edit or clone trees
